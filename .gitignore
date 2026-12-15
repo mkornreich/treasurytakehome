@@ -8,3 +8,7 @@ instructions/
 eval/real_labels/
 # Local tool configuration
 .claude/
+
+# Static site builds (scripts/build_static_site.py)
+_site/
+_preview/

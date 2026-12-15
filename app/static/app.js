@@ -16,7 +16,8 @@ const IMAGE_EXT = /\.(jpe?g|png|webp|gif|bmp|tiff?)$/i;
 const NO_CONNECTION = "The connection to the server failed.";
 const SERVER_RETRY_MS = 60_000;
 // ?mode=local: do all the work in the browser. ?mode=server: send every picture to the server.
-const MODE = new URLSearchParams(location.search).get("mode");
+// The static copy of the site (scripts/build_static_site.py) sets <html data-mode="local">: it has no server.
+const MODE = document.documentElement.dataset.mode || new URLSearchParams(location.search).get("mode");
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
@@ -252,8 +253,10 @@ async function checkLabel(files, application, { batch = false } = {}) {
   }
   if (!result) {
     if (!engine) {
-      throw new Error("The server did not answer, and this browser cannot read labels by itself. "
-        + "Use a current version of Chrome, Edge, Firefox, or Safari, or try again later.");
+      throw new Error(MODE === "local"
+        ? "This browser cannot read labels. Use a current version of Chrome, Edge, Firefox, or Safari."
+        : "The server did not answer, and this browser cannot read labels by itself. "
+          + "Use a current version of Chrome, Edge, Firefox, or Safari, or try again later.");
     }
     if (!session) {
       session = new engine.Session(prepared);
@@ -468,16 +471,21 @@ function setBusy(button, busy, label) {
   button.replaceChildren(...(busy ? [el("span", { class: "spinner", "aria-hidden": "true" }), "Wait…"] : [label]));
 }
 
+// Relative to the page, so a static copy also works from a subfolder (https://example.github.io/label-check/).
+const SAMPLE_CSV = "samples/batch_applications.csv";
+
 async function loadSamples() {
+  if (MODE !== "local") {
+    try {
+      const response = await fetch("/api/samples");
+      if (response.ok) return await response.json();
+    } catch { /* no server: read the list of samples itself */ }
+  }
   try {
-    const response = await fetch("/api/samples");
-    if (response.ok) return await response.json();
-  } catch { /* no server: read the list of samples itself */ }
-  try {
-    const { rows } = parseCSV(await (await fetch("/samples/batch_applications.csv")).text());
+    const { rows } = parseCSV(await (await fetch(SAMPLE_CSV)).text());
     return rows.map((row) => ({
       id: row.label_file,
-      files: row.label_file.split(";").map((name) => name.trim()).filter(Boolean).map((name) => ({ name, url: `/samples/labels/${name}` })),
+      files: row.label_file.split(";").map((name) => name.trim()).filter(Boolean).map((name) => ({ name, url: `samples/labels/${name}` })),
       note: row.notes || row.label_file,
       application: Object.fromEntries(["beverage_type", ...FIELDS].map((f) => [f, row[f] || ""])),
     }));
@@ -836,7 +844,7 @@ function setupBatch(samples) {
     button.disabled = true;
     button.textContent = "Wait…";
     const files = await Promise.all(samples.flatMap((s) => s.files).map((f) => fetchFile(f.url, f.name)));
-    const csv = await fetchFile("/samples/batch_applications.csv", "batch_applications.csv");
+    const csv = await fetchFile(SAMPLE_CSV, "batch_applications.csv");
     addBatchFiles(files);
     await loadCSV(csv);
     button.textContent = "Sample labels added";
@@ -880,6 +888,8 @@ async function updateEngineNote() {
 }
 
 async function main() {
+  // The help text about the server is for the full app; the static copy shows its own text.
+  if (MODE === "local") $$("[data-when]").forEach((n) => { n.hidden = n.dataset.when !== "local"; });
   setupTabs();
   setupPickers();
   setupPictureDialog();

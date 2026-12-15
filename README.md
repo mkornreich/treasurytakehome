@@ -2,7 +2,7 @@
 
 Label Check compares a picture of an alcohol beverage label with what the applicant typed into the COLA application, and says in plain language what matches, what doesn't, and what a person should look at. It handles one label at a time or a few hundred at once.
 
-**Deployed prototype:** <https://labelcheck.mkornreich.me> (also at <https://label-check-fz5a.onrender.com>)
+**Deployed prototype:** <https://labelcheck.mkornreich.me>. It is plain static files on GitHub Pages: the browser does every check, and there is no server behind it ([details](#deploying)).
 
 - **Fast.** The agent's browser reads the label first, so a clean label or a sideways photo comes back in about 0.5 s however slow the server is. Labels that need a closer look are read again on the server, while the browser continues to read them too; the first to confirm every item gives the answer. A glary photo comes back in about 1.5 s even when the server is as slow as the deployed instance. Real approved labels from the TTB registry take 3.1 s median and 3.8 s at worst on one server CPU core ([details](#where-the-work-is-done-browser-and-server)).
 - **Tested on real labels.** On 21 approved labels from TTB's Public COLA Registry, it raised **no false rejections** and **missed nothing**, including every deliberately tampered value. 78% of checks were confirmed automatically; the rest were honestly marked "Examine". The browser-only path does as well (80%, also with no false rejections and nothing missed). See [eval/REPORT.md](eval/REPORT.md).
@@ -181,11 +181,11 @@ The same Tesseract engine and English model run in two places: natively on the s
 | Normal (browser reads, server decides) | 0.4–0.6 s | 1.5 s (the browser confirmed it first) | 2.6–3.7 s (read again on the server) |
 | Normal, with a slow server (limited to a quarter of one core) | 0.4–0.6 s | 1.4–1.5 s (the browser confirmed it first) | 2.8–3.8 s (read again on the server) |
 | Browser only | 0.4–0.6 s | 1.6 s | 2.6–3.6 s |
-| Server only, on the deployed half-CPU instance | 1.3–5.4 s | 4.8–5.2 s | 2.8–3.9 s |
+| Server only, on a half-CPU Render instance | 1.3–5.4 s | 4.8–5.2 s | 2.8–3.9 s |
 
 Every result was the same in all of them (on the slow server, with 2.5 s between labels; see [the limitations](#limitations-and-trade-offs) for labels sent closer together). A browser-only batch of all 13 samples took 16 s, again with identical results. In a batch nobody waits for one label, so the browser runs every pass a label needs instead of stopping at 3.5 s.
 
-The slow-server row stands in for the deployed instance: the two servers take about equally long to read the glare photo (5.1–5.2 s on the deployed instance, 5.4 s on the slow server). Before the browser ran its passes during the server's read, the glare photo took 6.2–6.3 s on the deployed site, over the 5-second target. A batch of the 13 samples took 18–20 s on the slow server, with the same results as when each label is checked alone. Before the server read one label at a time, a batch on the deployed site sent it four labels at once: each label got about one pass, and the four labels with problems came back as *Examine*.
+The slow-server row stands in for the half-CPU Render instance, where the prototype ran until December 2026: the two servers take about equally long to read the glare photo (5.1–5.2 s on Render, 5.4 s on the slow server). Before the browser ran its passes during the server's read, the glare photo took 6.2–6.3 s on Render, over the 5-second target. A batch of the 13 samples took 18–20 s on the slow server, with the same results as when each label is checked alone. Before the server read one label at a time, a batch on Render sent it four labels at once: each label got about one pass, and the four labels with problems came back as *Examine*.
 
 ---
 
@@ -327,9 +327,22 @@ Regenerate them with `uv run python samples/generate_labels.py`. Real photos and
 
 ## Deploying
 
-The app is one stateless container, so any container host works. 1 vCPU / 1 GB RAM is enough: each label takes ≤1.5 s on one CPU. More CPUs speed up batches. Because the browser reads first, clean labels and sideways photos do not depend on the server's speed.
+**The live prototype is browser-only.** <https://labelcheck.mkornreich.me> is served by GitHub Pages from this repository. [`.github/workflows/pages.yml`](.github/workflows/pages.yml) runs on every push to `development`: [`scripts/build_static_site.py`](scripts/build_static_site.py) copies the page, the browser engine and the sample labels into `_site/`, and the workflow publishes that folder. The page has `<html data-mode="local">`, so it sends no request to a server: tesseract.js and the rules in [`app/static/local/`](app/static/local) do every check, and the pictures stay on the agent's computer. The browser-only path gives the same answers as the server on every sample (see [Browser and server](#where-the-work-is-done-browser-and-server)). DNS is a `CNAME` from `labelcheck` to `mkornreich.github.io` in Cloudflare, not proxied, so that GitHub can issue the HTTPS certificate.
 
-- **Render:** *New → Blueprint →* select this repository ([`render.yaml`](render.yaml) is included). It uses Render's default 0.5 CPU / 512 MB instance. Measured there on the sample labels (October 2026), from upload to answer: about 1.3 s for a clean label, 3–4 s for a label with problems (the tool reads it more times before it reports), and 4.8–5.4 s for an angled or sideways photo when the server reads it alone. That is at the edge of the 5-second target. In normal use the agent's browser answers for those photos first (under 1 s for a sideways photo, about 1.5 s for the glare photo), so the page stays inside the target. A 1 CPU instance is about twice as fast, and the free instance is too slow. To enable the AI reader, add `ANTHROPIC_API_KEY` under the service's *Environment* settings.
+To build and look at the static copy on your computer:
+
+```bash
+python3 scripts/build_static_site.py _site
+```
+
+```bash
+python3 -m http.server 8000 --directory _site
+```
+
+The paths in the page are relative, so the copy also works from a subfolder of a site (for example `https://user.github.io/treasurytakehome/`). Any static web host can serve `_site/`.
+
+**To run the full app with its server** (server OCR, the optional AI reader, the HTTP API), use the container. It is stateless, so any container host works. 1 vCPU / 1 GB RAM is enough: each label takes ≤1.5 s on one CPU. More CPUs speed up batches. Because the browser reads first, clean labels and sideways photos do not depend on the server's speed.
+
 - **Azure Container Apps** (matches the agency's Azure environment):
 
   ```bash
@@ -337,13 +350,7 @@ The app is one stateless container, so any container host works. 1 vCPU / 1 GB R
   ```
 
 - **Any Docker host:** `docker run -p 80:8000 label-check`.
-- **Static files only, no server code:** the page also works from any static web host, with every check done in the browser. Serve this folder at the root of a site:
-
-  ```bash
-  mkdir -p site/static && cp -r app/static/. site/static/ && cp app/static/index.html site/ && cp -r samples site/
-  ```
-
-  The page finds no API, reads the sample list from `samples/batch_applications.csv`, and does all of the work in the browser.
+- **Render** (where the prototype ran until December 2026): a Docker web service from this repository, with the health check at `/api/health`. On Render's default 0.5 CPU / 512 MB instance (measured October 2026, from upload to answer): about 1.3 s for a clean label, 3–4 s for a label with problems (the tool reads it more times before it reports), and 4.8–5.4 s for an angled or sideways photo when the server reads it alone. That is at the edge of the 5-second target. In normal use the agent's browser answers for those photos first (under 1 s for a sideways photo, about 1.5 s for the glare photo), so the page stays inside the target. A 1 CPU instance is about twice as fast, and the free instance is too slow. To enable the AI reader, add `ANTHROPIC_API_KEY` to the service's environment.
 
 ## Project layout
 
@@ -374,6 +381,10 @@ eval/                   real-label evaluation: registry fetcher, ground truth, s
                         the browser-only path in headless Chrome), report
 tests/                  unit, API, vision (mocked), real-label regression, end-to-end and browser/server parity tests
   js/                   Node runners for the parity tests
+scripts/
+  build_static_site.py  the browser-only static copy that GitHub Pages serves
+.github/workflows/
+  pages.yml             builds that copy and publishes it to https://labelcheck.mkornreich.me
 ```
 
 ## Tools used
